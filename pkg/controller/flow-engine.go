@@ -137,7 +137,7 @@ func (c *Controller) GetCurrentlyUsedFlowEngineBudget(token string, userId strin
 }
 
 func (c *Controller) getFlowCost(token string, flowId string, userId string) (uint, error) {
-	flow, err := c.parsingApi.GetPipeline(flowId, userId, token)
+	flow, err := c.parsingApi.GetPipeline(context.Background(), flowId, userId, token)
 	if err != nil {
 		return 0, err
 	}
