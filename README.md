@@ -1,7 +1,8 @@
 # budget
 
-The same binary runs as the API and, with `CHECK_AND_QUIT=true`, as the budget check job; both need the
-MongoDB settings below.
+The service runs the API and, every `VALIDATION_INTERVAL` (default `1h`), the budget validation. The
+validation results are served as Prometheus metrics at `/metrics` on `METRICS_PORT` (default `2112`).
+Both need the MongoDB settings below.
 
 ## MongoDB configuration
 

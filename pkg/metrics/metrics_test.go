@@ -14,23 +14,19 @@
  * limitations under the License.
  */
 
-package controller
+package metrics
 
 import (
-	"strings"
 	"testing"
+	"time"
 
-	"github.com/SENERGY-Platform/budget/pkg/configuration"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-func TestSendSlackMessageErrorHidesWebhook(t *testing.T) {
-	// The space makes the URL unparsable, so http.Post fails at once with a *url.Error that carries the URL.
-	c := &Controller{config: &configuration.ConfigStruct{SlackWebhookUrl: "http://hooks .slack.com/services/T000/B000/not-a-real-token"}}
-	err := c.SendSlackMessage("test")
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	if strings.Contains(err.Error(), "not-a-real-token") {
-		t.Errorf("webhook in error: %v", err)
+// Before the first validation run the timestamp holds the service start, so the age-based alert does not fire right after a deploy.
+func TestValidationLastSuccessStartsAtServiceStart(t *testing.T) {
+	got := testutil.ToFloat64(ValidationLastSuccess)
+	if age := float64(time.Now().UnixNano())/1e9 - got; age < 0 || age > 60 {
+		t.Errorf("timestamp at start: got %v, age %vs", got, age)
 	}
 }

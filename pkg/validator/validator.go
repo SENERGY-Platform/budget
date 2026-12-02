@@ -29,6 +29,7 @@ import (
 	"github.com/SENERGY-Platform/budget/pkg/configuration"
 	"github.com/SENERGY-Platform/budget/pkg/controller"
 	"github.com/SENERGY-Platform/budget/pkg/log"
+	"github.com/SENERGY-Platform/budget/pkg/metrics"
 )
 
 type Validator struct {
@@ -40,44 +41,57 @@ type Validator struct {
 var validations = []func(controller *controller.Controller, token string, userid string, roles []string, adminToken string) (budgetIdentifier string, maxBudget uint64, actualBudget uint64, err error){}
 
 func New(config configuration.Config, controller *controller.Controller) (v *Validator, err error) {
+	// No token here: Run fetches one, so the API does not depend on Keycloak at startup.
 	v = &Validator{config: config, controller: controller}
-	err = v.setClientToken()
 	return
 }
 
 func (v *Validator) Run() (err error) {
+	// The service outlives the client token, so every run starts with a new one.
+	err = v.setClientToken()
+	if err != nil {
+		return err
+	}
 	users, err := v.getAllUsers()
 	if err != nil {
 		return err
 	}
+	overLimit := map[string]float64{}
 	for _, user := range users {
 		roles, err := v.getUserRoles(user.Id)
 		if err != nil {
-			return err
+			return fmt.Errorf("roles of user %s: %w", user.Id, err)
 		}
 		var token *OpenidToken
 		for _, validation := range validations {
 			if token == nil || token.Expired() {
 				token, err = v.exchangeUserToken(user.Id)
 				if err != nil {
-					return err
+					return fmt.Errorf("token exchange for user %s: %w", user.Id, err)
 				}
 			}
 			budgetIdentifier, maxBudget, actualBudget, err := validation(v.controller, "Bearer "+token.AccessToken, user.Id, roles, v.clientToken.AccessToken)
 			if err != nil {
-				return err
+				return fmt.Errorf("validation of user %s: %w", user.Id, err)
 			}
 			if v.config.Debug {
 				log.Logger.Debug("budget validation", "username", user.Username, "user_id", user.Id, "budget_identifier", budgetIdentifier, "actual_budget", actualBudget, "max_budget", maxBudget)
 			}
+			if _, ok := overLimit[budgetIdentifier]; !ok {
+				overLimit[budgetIdentifier] = 0
+			}
 			if actualBudget > maxBudget {
-				err := v.notifyOverBudget(budgetIdentifier, user, maxBudget, actualBudget)
-				if err != nil {
-					return err
-				}
+				overLimit[budgetIdentifier]++
+				v.notifyOverBudget(budgetIdentifier, user, maxBudget, actualBudget)
 			}
 		}
 	}
+	// Gauges change only after a complete run, so an aborted run leaves the last complete values in place.
+	metrics.UsersOverLimit.Reset()
+	for budgetIdentifier, count := range overLimit {
+		metrics.UsersOverLimit.WithLabelValues(budgetIdentifier).Set(count)
+	}
+	metrics.ValidationLastSuccess.SetToCurrentTime()
 	return nil
 }
 
@@ -91,6 +105,7 @@ func (v *Validator) setClientToken() (err error) {
 	if err != nil {
 		return
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return handleHttpErr(resp)
 	}
@@ -114,6 +129,7 @@ func (v *Validator) exchangeUserToken(userId string) (token *OpenidToken, err er
 	if err != nil {
 		return
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, handleHttpErr(resp)
 	}
@@ -151,7 +167,7 @@ func (v *Validator) getAllUsers() (users []KeycloakUser, err error) {
 			return nil, handleHttpErr(resp)
 		}
 		newUsers := []KeycloakUser{}
-		err = json.NewDecoder(resp.Body).Decode(&users)
+		err = json.NewDecoder(resp.Body).Decode(&newUsers)
 		if err != nil {
 			return nil, err
 		}
@@ -194,10 +210,9 @@ func (v *Validator) getUserRoles(userId string) (roles []string, err error) {
 	return
 }
 
-func (v *Validator) notifyOverBudget(budgetIdentifier string, user KeycloakUser, maxBudget uint64, actualBudget uint64) error {
+func (v *Validator) notifyOverBudget(budgetIdentifier string, user KeycloakUser, maxBudget uint64, actualBudget uint64) {
 	msg := fmt.Sprintf("ALERT! User %s %s overuses budget %s by %d", user.Username, user.Id, budgetIdentifier, actualBudget-maxBudget)
 	log.Logger.Warn(msg, "username", user.Username, "user_id", user.Id, "budget_identifier", budgetIdentifier, "max_budget", maxBudget, "actual_budget", actualBudget)
-	return v.controller.SendSlackMessage(msg)
 }
 
 func handleHttpErr(resp *http.Response) error {

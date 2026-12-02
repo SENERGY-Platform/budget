@@ -24,6 +24,7 @@ import (
 	"slices"
 
 	"github.com/SENERGY-Platform/budget/pkg/log"
+	"github.com/SENERGY-Platform/budget/pkg/metrics"
 	"github.com/SENERGY-Platform/budget/pkg/models"
 	"github.com/SENERGY-Platform/go-service-base/struct-logger/attributes"
 	"github.com/SENERGY-Platform/import-deploy/lib/model"
@@ -120,16 +121,17 @@ func (c *Controller) getImportTypeCost(userId string, token string, importTypeId
 	importType, err, code := c.importRepo.ReadImportType(importTypeId, parsedToken)
 	if err != nil {
 		if code == http.StatusNotFound {
-			msg := "WARNING: Import Type " + importTypeId + " no longer exists, but still in use by " + userId
-			log.Logger.Warn(msg+", assuming 0 cost", attributes.ErrorKey, err, "import_type_id", importTypeId, "user_id", userId)
-			err = c.SendSlackMessage(msg)
+			log.Logger.Error("import type no longer exists, but still in use, assuming 0 cost", attributes.ErrorKey, err, "import_type_id", importTypeId, "user_id", userId)
+			metrics.ImportTypeLookupFailures.WithLabelValues("not_found").Inc()
 			return 0, nil
 		} else if code == http.StatusForbidden {
-			msg := "WARNING: Import Type " + importTypeId + " is in by " + userId + ", but has no access (403)"
-			log.Logger.Warn(msg+", assuming 0 cost", attributes.ErrorKey, err, "import_type_id", importTypeId, "user_id", userId)
-			err = c.SendSlackMessage(msg)
+			log.Logger.Error("import type in use but not accessible (403), assuming 0 cost", attributes.ErrorKey, err, "import_type_id", importTypeId, "user_id", userId)
+			metrics.ImportTypeLookupFailures.WithLabelValues("forbidden").Inc()
 			return 0, nil
 		}
+		log.Logger.Error("import type lookup failed, assuming 0 cost", attributes.ErrorKey, err, "status_code", code, "import_type_id", importTypeId, "user_id", userId)
+		metrics.ImportTypeLookupFailures.WithLabelValues("error").Inc()
+		return 0, nil
 	}
 	// TODO cache
 	return importType.Cost, nil

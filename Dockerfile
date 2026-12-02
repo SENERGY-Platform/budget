@@ -15,6 +15,6 @@ COPY --from=builder /go/src/app/app .
 COPY --from=builder /go/src/app/config.json .
 COPY --from=builder /go/src/app/version.txt .
 
-EXPOSE 8080
+EXPOSE 8080 2112
 
 ENTRYPOINT ["./app"]

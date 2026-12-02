@@ -28,7 +28,8 @@ import (
 )
 
 type ConfigStruct struct {
-	ApiPort string `json:"api_port"`
+	ApiPort     string `json:"api_port"`
+	MetricsPort string `json:"metrics_port"`
 
 	MongoUrl              string `json:"mongo_url" config:"secret"`
 	MongoUser             string `json:"mongo_user"`
@@ -47,13 +48,11 @@ type ConfigStruct struct {
 
 	AdminAllowAlways bool `json:"admin_allow_always"`
 
-	CheckAndQuit bool `json:"check_and_quit"`
+	ValidationInterval string `json:"validation_interval"` // time.ParseDuration format, e.g. "1h"
 
 	KeycloakClientId     string `json:"keycloak_client_id" config:"secret"`
 	KeycloakClientSecret string `json:"keycloak_client_secret" config:"secret"`
 	KeycloakUrl          string `json:"keycloak_url"`
-
-	SlackWebhookUrl string `json:"slack_webhook_url" config:"secret"`
 
 	Debug      bool   `json:"debug"`
 	LogHandler string `json:"log_handler"`
