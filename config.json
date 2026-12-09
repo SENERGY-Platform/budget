@@ -18,6 +18,7 @@
   "keycloak_client_id": "budget",
   "keycloak_client_secret": "",
   "keycloak_url": "https://auth.senergy.infai.org",
+  "keycloak_assertion_keys": "",
   "debug": true,
   "log_handler": "json"
 }

@@ -24,18 +24,21 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SENERGY-Platform/budget/pkg/configuration"
 	"github.com/SENERGY-Platform/budget/pkg/controller"
 	"github.com/SENERGY-Platform/budget/pkg/log"
 	"github.com/SENERGY-Platform/budget/pkg/metrics"
+	"github.com/SENERGY-Platform/service-commons/pkg/jwt"
 )
 
 type Validator struct {
 	config      configuration.Config
 	controller  *controller.Controller
 	clientToken *OpenidToken
+	tokens      *jwt.JWTGrantTokenSource
 }
 
 var validations = []func(controller *controller.Controller, token string, userid string, roles []string, adminToken string) (budgetIdentifier string, maxBudget uint64, actualBudget uint64, err error){}
@@ -43,6 +46,14 @@ var validations = []func(controller *controller.Controller, token string, userid
 func New(config configuration.Config, controller *controller.Controller) (v *Validator, err error) {
 	// No token here: Run fetches one, so the API does not depend on Keycloak at startup.
 	v = &Validator{config: config, controller: controller}
+	keys := jwt.AssertionKeys{} // without keys the token source falls back to the legacy token exchange
+	if strings.TrimSpace(config.KeycloakAssertionKeys) != "" {
+		keys, err = jwt.LoadAssertionKeys(config.KeycloakAssertionKeys)
+		if err != nil {
+			return nil, fmt.Errorf("invalid keycloak_assertion_keys: %w", err)
+		}
+	}
+	v.tokens = jwt.NewJWTGrantTokenSource(config.KeycloakUrl, config.KeycloakClientId, config.KeycloakClientSecret, keys)
 	return
 }
 
@@ -62,15 +73,12 @@ func (v *Validator) Run() (err error) {
 		if err != nil {
 			return fmt.Errorf("roles of user %s: %w", user.Id, err)
 		}
-		var token *OpenidToken
 		for _, validation := range validations {
-			if token == nil || token.Expired() {
-				token, err = v.exchangeUserToken(user.Id)
-				if err != nil {
-					return fmt.Errorf("token exchange for user %s: %w", user.Id, err)
-				}
+			token, err := v.tokens.Token(user.Id)
+			if err != nil {
+				return fmt.Errorf("token exchange for user %s: %w", user.Id, err)
 			}
-			budgetIdentifier, maxBudget, actualBudget, err := validation(v.controller, "Bearer "+token.AccessToken, user.Id, roles, v.clientToken.AccessToken)
+			budgetIdentifier, maxBudget, actualBudget, err := validation(v.controller, token.Jwt(), user.Id, roles, v.clientToken.AccessToken)
 			if err != nil {
 				return fmt.Errorf("validation of user %s: %w", user.Id, err)
 			}
@@ -115,30 +123,6 @@ func (v *Validator) setClientToken() (err error) {
 		return
 	}
 	v.clientToken.requestTime = now
-	return
-}
-
-func (v *Validator) exchangeUserToken(userId string) (token *OpenidToken, err error) {
-	now := time.Now()
-	resp, err := http.PostForm(v.config.KeycloakUrl+"/auth/realms/master/protocol/openid-connect/token", url.Values{
-		"client_id":         {v.config.KeycloakClientId},
-		"client_secret":     {v.config.KeycloakClientSecret},
-		"grant_type":        {"urn:ietf:params:oauth:grant-type:token-exchange"},
-		"requested_subject": {userId},
-	})
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, handleHttpErr(resp)
-	}
-	token = &OpenidToken{}
-	err = json.NewDecoder(resp.Body).Decode(token)
-	if err != nil {
-		return
-	}
-	token.requestTime = now
 	return
 }
 

@@ -17,12 +17,20 @@
 package validator
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/SENERGY-Platform/budget/pkg/configuration"
@@ -32,12 +40,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
+// testJwt is an unsigned JWT with a subject, which is all jwt.Parse of the token source needs.
+const testJwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9."
+
 // keycloakStub answers the token and user endpoints of Keycloak with two users.
 func keycloakStub(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/auth/realms/master/protocol/openid-connect/token":
-			w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+			w.Write([]byte(`{"access_token":"` + testJwt + `","expires_in":300}`))
 		case r.URL.Path == "/auth/admin/realms/master/users":
 			w.Write([]byte(`[{"id":"u1","username":"alice"},{"id":"u2","username":"bob"}]`))
 		case strings.HasSuffix(r.URL.Path, "/role-mappings/realm"):
@@ -131,7 +142,7 @@ func TestGetAllUsersReadsEveryPage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/auth/realms/master/protocol/openid-connect/token":
-			w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+			w.Write([]byte(`{"access_token":"` + testJwt + `","expires_in":300}`))
 		case "/auth/admin/realms/master/users":
 			first, _ := strconv.Atoi(r.URL.Query().Get("first"))
 			max, _ := strconv.Atoi(r.URL.Query().Get("max"))
@@ -156,5 +167,77 @@ func TestGetAllUsersReadsEveryPage(t *testing.T) {
 	}
 	if users[total-1].Id != "u1000" {
 		t.Errorf("last user: got %q, want u1000", users[total-1].Id)
+	}
+}
+
+func TestJWTGrantWithAssertionKeys(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPem := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+
+	var mux sync.Mutex
+	var grants []url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/auth/realms/master/protocol/openid-connect/token" {
+			http.NotFound(w, r)
+			return
+		}
+		r.ParseForm()
+		mux.Lock()
+		grants = append(grants, r.PostForm)
+		mux.Unlock()
+		w.Write([]byte(`{"access_token":"` + testJwt + `","expires_in":300}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	log.InitForTest()
+	v, err := New(&configuration.ConfigStruct{KeycloakUrl: srv.URL, KeycloakClientId: "budget", KeycloakClientSecret: "secret",
+		KeycloakAssertionKeys: keyPem}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := v.tokens.Token("u1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 {
+		t.Fatalf("got %d token requests, want 1", len(grants))
+	}
+	if got := grants[0].Get("grant_type"); got != "urn:ietf:params:oauth:grant-type:jwt-bearer" {
+		t.Errorf("grant_type: got %q", got)
+	}
+	if got := grants[0].Get("client_id"); got != "budget" {
+		t.Errorf("client_id: got %q", got)
+	}
+	assertion := grants[0].Get("assertion")
+	parts := strings.Split(assertion, ".")
+	if len(parts) != 3 {
+		t.Fatalf("assertion is no JWT: %q", assertion)
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims["iss"] != "https://jwt-grant.invalid/budget" || claims["sub"] != "u1" {
+		t.Errorf("unexpected assertion claims %v", claims)
+	}
+}
+
+func TestNewRejectsInvalidAssertionKeys(t *testing.T) {
+	if _, err := New(&configuration.ConfigStruct{KeycloakAssertionKeys: "not a pem"}, nil); err == nil {
+		t.Error("expected an error for invalid keys")
+	}
+	if _, err := New(&configuration.ConfigStruct{}, nil); err != nil {
+		t.Errorf("without keys: %v", err)
 	}
 }

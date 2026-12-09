@@ -54,6 +54,8 @@ type ConfigStruct struct {
 	KeycloakClientSecret string `json:"keycloak_client_secret" config:"secret"`
 	KeycloakUrl          string `json:"keycloak_url"`
 
+	KeycloakAssertionKeys string `json:"keycloak_assertion_keys" config:"secret"` // PEM of EC P-256 keys; empty keeps the legacy token exchange
+
 	Debug      bool   `json:"debug"`
 	LogHandler string `json:"log_handler"`
 }

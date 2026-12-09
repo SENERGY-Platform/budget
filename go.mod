@@ -10,7 +10,7 @@ require (
 	github.com/SENERGY-Platform/go-service-base/struct-logger v0.8.2
 	github.com/SENERGY-Platform/import-deploy v0.5.2
 	github.com/SENERGY-Platform/import-repository v0.5.2
-	github.com/SENERGY-Platform/service-commons v0.0.0-20261201094949-965e4db3037c
+	github.com/SENERGY-Platform/service-commons v0.0.0-20261209082138-e19d6c29eeec
 	github.com/gin-contrib/requestid v1.0.10
 	github.com/gin-gonic/gin v1.12.0
 	github.com/prometheus/client_golang v1.25.0
