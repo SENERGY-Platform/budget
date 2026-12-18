@@ -3,9 +3,9 @@ module github.com/SENERGY-Platform/budget
 go 1.27.0
 
 require (
-	github.com/SENERGY-Platform/analytics-flow-engine v1.1.1
+	github.com/SENERGY-Platform/analytics-flow-engine v1.1.12
 	github.com/SENERGY-Platform/analytics-flow-engine/lib v0.0.0-20261201135319-e606f2ccc3ec
-	github.com/SENERGY-Platform/analytics-pipeline v0.4.5
+	github.com/SENERGY-Platform/analytics-pipeline v0.4.14
 	github.com/SENERGY-Platform/gin-middleware v0.14.5
 	github.com/SENERGY-Platform/go-service-base/struct-logger v0.8.2
 	github.com/SENERGY-Platform/import-deploy v0.5.2
